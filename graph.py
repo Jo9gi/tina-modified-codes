@@ -1,4 +1,4 @@
-from typing import TypedDict, Optional, List
+from typing import TypedDict, Optional, List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
@@ -12,20 +12,20 @@ from agents.hotel import hotel_researcher
 # ── State schema ──────────────────────────────────────────────────────────────
 
 class TinaState(TypedDict):
-    # Conversation history: list of {"role": "user"/"assistant", "content": "..."}
     messages: List[dict]
 
-    # Trip details (filled progressively by supervisor)
     destination: Optional[str]
     days: Optional[int]
     budget: Optional[str]        # "budget", "mid-range", "luxury"
     exact_budget: Optional[str]  # e.g., "10000 INR", "$500"
 
     # Agent outputs
-    destination_info: Optional[str]
-    day_plan: Optional[str]
-    hotel_info: Optional[str]
-
+    # destination_info: Optional[str]
+    # day_plan: Optional[str]
+    # hotel_info: Optional[str]
+    destination_info: Optional[Dict[str, Any]]
+    day_plan: Optional[Dict[str, Any]]
+    hotel_info: Optional[Dict[str, Any]]
     # Routing signal set by supervisor
     next: Optional[str]
 
@@ -54,13 +54,13 @@ def parallel_researchers(state: TinaState) -> dict:
     }
 
 
-# ── Routing function ──────────────────────────────────────────────────────────
+# ── Routing function 
 
 def route_after_supervisor(state: TinaState) -> str:
     return state.get("next", "end")
 
 
-# ── Build the graph ───────────────────────────────────────────────────────────
+# ── Build the graph 
 
 def build_graph():
     graph = StateGraph(TinaState)

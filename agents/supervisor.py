@@ -85,37 +85,172 @@ def _build_message_history(messages: list) -> list:
             lc_messages.append(AIMessage(content=m["content"]))
     return lc_messages
 
+def _build_destination_context(info: dict) -> str:
+
+    if not info:
+        return "No destination information."
+
+    lines = []
+
+    if info.get("summary"):
+        lines.append("Summary:")
+        lines.append(info["summary"])
+        lines.append("")
+
+    places = info.get("places", [])
+
+    if places:
+
+        lines.append("Top Attractions:")
+
+        for place in places:
+
+            lines.append(
+                f"- {place.get('title')}"
+            )
+
+            if place.get("content"):
+                lines.append(f"  {place['content']}")
+
+        lines.append("")
+
+    sources = info.get("sources", [])
+
+    if sources:
+
+        lines.append("Sources:")
+
+        for url in sources:
+            lines.append(f"- {url}")
+
+    return "\n".join(lines)
+
+def _build_day_plan_context(info: dict) -> str:
+    if not info:
+        return "No day planning information."
+
+    lines = []
+
+    location = info.get("location", {})
+    if location.get("display_name"):
+        lines.append(f"Location: {location['display_name']}")
+        lines.append("")
+
+    for cluster in info.get("clusters", []):
+        lines.append(f"Day {cluster.get('day')}:")
+
+        for place in cluster.get("places", []):
+            place_type = place.get("type", "Attraction")
+            lines.append(
+                f"- {place.get('name')} ({place_type})"
+            )
+
+        lines.append("")
+
+    return "\n".join(lines)
+
+def _build_hotel_context(info: dict) -> str:
+
+    if not info:
+        return "No hotel information."
+
+    lines = []
+
+    lines.append(
+        f"Budget Preference: {info.get('budget','Not specified')}"
+    )
+    lines.append("")
+
+    hotels = info.get("hotels", [])
+
+    if not hotels:
+        return "\n".join(lines)
+
+    for i, hotel in enumerate(hotels, start=1):
+
+        lines.append(f"Source {i}")
+
+        if hotel.get("title"):
+            lines.append(f"Title: {hotel['title']}")
+
+        if hotel.get("url"):
+            lines.append(f"URL: {hotel['url']}")
+
+        markdown = hotel.get("markdown", "")
+
+        if markdown:
+
+            markdown = markdown[:1500]
+
+            lines.append(markdown)
+
+        lines.append("")
+
+    return "\n".join(lines)
 
 # ── Context builders 
-
 def _build_full_plan_context(state: dict) -> str:
+
     dest = state.get("destination")
     days = state.get("days")
     budget = state.get("budget")
     exact_budget = state.get("exact_budget")
 
+    destination = state.get("destination_info") or {}
+    day_plan = state.get("day_plan") or {}
+    hotel = state.get("hotel_info") or {}
+
     budget_guardrail = ""
     if exact_budget:
         budget_guardrail = (
             f"\nCRITICAL BUDGET RULE: The user has a STRICT TOTAL budget of {exact_budget} "
-            f"for the ENTIRE {days}-day trip. Do the math: "
-            f"(Accommodation/night × {days}) + (Food & Transport/day × {days}) "
-            f"MUST be less than {exact_budget}. Suggest hostels or budget stays if needed."
+            f"for the ENTIRE {days}-day trip. Do the math carefully."
         )
 
-    return (
-        f"Create a {days}-day trip plan for {dest}. Budget tier: {budget}.{budget_guardrail}\n\n"
-        f"--- Destination Info ---\n{state.get('destination_info', '')[:2000]}\n\n"
-        f"--- Raw POI Clusters ---\n{state.get('day_plan', '')}\n\n"
-        f"--- Hotel Data ---\n{state.get('hotel_info', '')[:3000]}\n\n"
-        f"CRITICAL RULES FOR GENERATION:\n"
-        f"1. GEOGRAPHY: Cross-check every fact. Do NOT invent beaches in landlocked cities or landmarks that don't exist.\n"
-        f"2. CULLING: The raw POI data contains noise — residential colony parks, corporate office buildings, "
-        f"and random street statues. DO NOT include these. Only include major tourist, historical, cultural, "
-        f"or well-known natural attractions.\n"
-        f"3. FORMAT: Write a friendly, readable day-by-day itinerary with hotel suggestions and realistic budget breakdown."
-    )
+    return f"""
+Create a {days}-day trip plan for {dest}.
 
+Budget Tier: {budget}
+{budget_guardrail}
+
+==============================
+DESTINATION SUMMARY
+==============================
+
+{_build_destination_context(destination)}
+
+==============================
+DAY PLAN DATA
+==============================
+
+{_build_day_plan_context(day_plan)}
+
+==============================
+HOTEL DATA
+==============================
+
+{_build_hotel_context(hotel)}
+
+CRITICAL INSTRUCTIONS
+
+1. Use ONLY the information provided below.
+
+2. Do NOT invent attractions, hotels, restaurants, or travel times.
+
+3. Prioritize attractions listed under Destination Summary.
+
+4. Build the itinerary using the clustered day plan.
+
+5. Recommend hotels only from the hotel research.
+
+6. Respect the user's budget.
+
+7. Produce a realistic travel itinerary.
+
+8. Use clear headings.
+
+9. Mention estimated costs whenever possible.
+"""
 
 def _build_gather_info_context(state: dict, user_msg: str) -> str:
     missing = [
@@ -202,8 +337,22 @@ def supervisor(state: dict) -> dict:
     # Direct answer with destination appended to search query
     if mode == "direct_answer":
         dest_context = f" in {updated.get('destination')}" if updated.get("destination") else ""
+        # search_result = tavily_search(user_msg + dest_context)
+        # return {**updated, "next": "end", "response": generate_response(updated, "direct_answer", search_result)}
         search_result = tavily_search(user_msg + dest_context)
-        return {**updated, "next": "end", "response": generate_response(updated, "direct_answer", search_result)}
+        if search_result.get("success"):
+            data = search_result["data"]
+            formatted = data.get("answer", "")
+            for item in data.get("results", []):
+                formatted += (
+                    f"\n\n"
+                    f"{item.get('title')}\n"
+                    f"{item.get('content')}"
+                )
+        else:
+            formatted = search_result.get("error", "Search failed.")
+
+        return {**updated,"next": "end","response": generate_response(updated,"direct_answer",formatted)}
 
     # Chitchat
     if mode == "chitchat":
@@ -225,4 +374,6 @@ def supervisor(state: dict) -> dict:
 # ── Finalize plan node 
 
 def finalize_plan(state: dict) -> dict:
-    return {**state, "response": generate_response(state, "full_plan"), "next": "end"}
+    return {**state, 
+            "response": generate_response(state, "full_plan"), 
+            "next": "end"}

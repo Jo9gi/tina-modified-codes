@@ -1,20 +1,56 @@
 from tools.hotel_tool import research_hotels
+from dotenv import load_dotenv
+load_dotenv()
 
 def hotel_researcher(state: dict) -> dict:
 
     destination = state.get("destination", "")
-    budget = state.get("budget", "any")
+    budget = state.get("budget", "mid-range")
 
     if not destination:
-        return {**state, "hotel_info": "No destination for hotel search."}
 
-    print(f"[Hotel Researcher] Searching hotels in: {destination} (budget: {budget})")
+        return {
+            **state,
+            "hotel_info": {
+                "success": False,
+                "error": "No destination specified."
+            }
+        }
 
-    hotel_data = research_hotels(city=destination, budget=budget)
-
-    hotel_info = (
-        f"=== Hotel Research: {destination} (Budget: {budget}) ===\n\n"
-        f"{hotel_data}"
+    result = research_hotels(
+        city=destination,
+        budget=budget
     )
 
-    return {**state, "hotel_info": hotel_info}
+    if not result["success"]:
+
+        return {
+            **state,
+            "hotel_info": result
+        }
+
+    hotel_info = {
+        "destination": destination,
+        "budget": budget,
+        "coordinates": result.get("coordinates"),
+        "hotels": result.get("results", [])
+    }
+
+    print(f"[Hotel Researcher] Completed hotel search for: {destination}")
+
+    return {
+        **state,
+        "hotel_info": hotel_info
+    }
+
+
+if __name__ == "__main__":
+
+    state = {
+        "destination": "Paris",
+        "budget": "mid-range"
+    }
+
+    from pprint import pprint
+
+    pprint(hotel_researcher(state)["hotel_info"])

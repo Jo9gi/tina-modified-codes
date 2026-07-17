@@ -144,39 +144,100 @@ def cluster_by_proximity(places: list, num_days: int) -> list[list]:
 
     return groups
 
+def build_day_clusters(city: str, num_days: int) -> dict:
+    """
+    Full pipeline:
+        Geocode
+            ↓
+        Fetch attractions
+            ↓
+        Cluster attractions
+            ↓
+        Return structured data
+    """
 
-# ── Main entry point used by Day Planner agent 
-def build_day_clusters(city: str, num_days: int) -> str:
-    """
-    Full pipeline: geocode → fetch attractions → cluster by day.
-    Returns a formatted string ready for the LLM to narrate.
-    """
-    # 1. Geocode
     geo = geocode_city(city)
+
     if "error" in geo:
-        return f"Could not find location: {city}"
+        return {
+            "success": False,
+            "error": geo["error"]
+        }
 
-    lat, lon = geo["lat"], geo["lon"]
+    lat = geo["lat"]
+    lon = geo["lon"]
 
-    # 2. Fetch POIs
-    time.sleep(1)   # be polite to Nominatim rate limits
+    time.sleep(1)
+
     attractions = get_attractions(lat, lon)
 
-    if not attractions or "error" in attractions[0]:
-        return f"Could not fetch attractions for {city}."
+    if (
+        not attractions
+        or (
+            isinstance(attractions, list)
+            and "error" in attractions[0]
+        )
+    ):
+        return {
+            "success": False,
+            "error": f"Could not fetch attractions for {city}."
+        }
 
-    # 3. Cluster
     clusters = cluster_by_proximity(attractions, num_days)
 
-    # 4. Format output
-    lines = [f"📍 Location: {geo['display_name']}", ""]
-    for i, group in enumerate(clusters, 1):
-        lines.append(f"Day {i}:")
-        for place in group:
-            lines.append(f"  • {place['name']} ({place['type']})")
-        lines.append("")
+    return {
+        "success": True,
 
-    return "\n".join(lines)
+        "destination": city,
+
+        "location": {
+            "display_name": geo["display_name"],
+            "lat": lat,
+            "lon": lon,
+        },
+
+        "days": num_days,
+
+        "clusters": [
+            {
+                "day": i,
+                "places": group
+            }
+            for i, group in enumerate(clusters, start=1)
+        ]
+    }
+# ── Main entry point used by Day Planner agent 
+# def build_day_clusters(city: str, num_days: int) -> str:
+#     """
+#     Full pipeline: geocode → fetch attractions → cluster by day.
+#     Returns a formatted string ready for the LLM to narrate.
+#     """
+#     # 1. Geocode
+#     geo = geocode_city(city)
+#     if "error" in geo:
+#         return f"Could not find location: {city}"
+
+#     lat, lon = geo["lat"], geo["lon"]
+
+#     # 2. Fetch POIs
+#     time.sleep(1)   # be polite to Nominatim rate limits
+#     attractions = get_attractions(lat, lon)
+
+#     if not attractions or "error" in attractions[0]:
+#         return f"Could not fetch attractions for {city}."
+
+#     # 3. Cluster
+#     clusters = cluster_by_proximity(attractions, num_days)
+
+#     # 4. Format output
+#     lines = [f"📍 Location: {geo['display_name']}", ""]
+#     for i, group in enumerate(clusters, 1):
+#         lines.append(f"Day {i}:")
+#         for place in group:
+#             lines.append(f"  • {place['name']} ({place['type']})")
+#         lines.append("")
+
+#     return "\n".join(lines)
 
 if __name__ == "__main__":
     print(build_day_clusters("vizag", 5))

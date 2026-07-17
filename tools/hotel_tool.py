@@ -8,6 +8,8 @@ geopy/Nominatim is used to get precise coordinates for the area.
 import os
 import logging
 import requests
+import re
+import html as _html
 from geopy.geocoders import Nominatim
 
 logger = logging.getLogger(__name__)
@@ -32,20 +34,17 @@ def get_coordinates(city: str) -> tuple[float, float] | None:
 
 # ── Main entry point used by Hotel Researcher agent ──────────────────────────
 
-def research_hotels(city: str, budget: str = "any") -> str:
+def research_hotels(city: str, budget: str = "any") -> dict:
     """
     Full pipeline: get coords + search the web for hotels via Firecrawl.
-    Returns clean markdown text for the LLM to summarise.
+    Returns structured hotel search results.
     """
     coords = get_coordinates(city)
-    coord_info = ""
-    if coords:
-        coord_info = f"(Coordinates: {coords[0]:.4f}°N, {coords[1]:.4f}°E)\n\n"
 
     api_key = os.getenv("FIRECRAWL_API_KEY")
     if not api_key:
         logger.warning("FIRECRAWL_API_KEY not set — hotel search unavailable.")
-        return "Hotel search is unavailable. Please configure FIRECRAWL_API_KEY in your .env file."
+        return {"success": False, "error": "FIRECRAWL_API_KEY not set — hotel search unavailable."}
 
     budget_query = {
         "budget": "cheap budget hotels under 1500 rupees",
@@ -74,19 +73,48 @@ def research_hotels(city: str, budget: str = "any") -> str:
         data = resp.json()
 
         if data.get("success") and data.get("data"):
-            markdown_chunks = []
-            for item in data["data"]:
-                if "markdown" in item:
-                    source = f"Source: {item.get('url', 'Unknown')}\n"
-                    markdown_chunks.append(source + item["markdown"])
+            # Helper: remove markdown noise and keep a short text preview
+            def _strip_markdown_images(md: str) -> str:
+                return re.sub(r'!\[.*?\]\([^)]*\)', '', md or '')
 
-            combined_md = "\n\n---\n\n".join(markdown_chunks)
-            return f"Hotels near {city} {coord_info}{combined_md[:10000]}"
+            def _strip_links(md: str) -> str:
+                return re.sub(r'\[([^]]+)\]\([^)]*\)', r'\1', md or '')
+
+            def _strip_html_tags(s: str) -> str:
+                return re.sub(r'<[^>]+>', '', s or '')
+
+            def _clean_text(md: str) -> str:
+                t = _strip_markdown_images(md)
+                t = _strip_links(t)
+                t = _strip_html_tags(t)
+                t = _html.unescape(t)
+                t = re.sub(r'\s+', ' ', t).strip()
+                return t
+
+            results = []
+
+            for item in data.get("data", []):
+                raw_md = item.get("markdown", "") or ""
+                clean = _clean_text(raw_md)
+                preview = clean[:800]
+
+                results.append({
+                    "title": item.get("metadata", {}).get("title", ""),
+                    "url": item.get("url"),
+                    "summary": preview,
+                })
+
+            return {
+                "success": True,
+                "city": city,
+                "coordinates": coords,
+                "results": results,
+            }
         else:
-            return f"No hotel data found for {city}. Try adjusting the search parameters."
+            return {"success": False, "error": f"No hotel data found for {city}. Try adjusting the search parameters."}
 
     except Exception as e:
-        return f"Hotel search failed: {str(e)}"
+        return {"success": False, "error": f"Hotel search failed: {str(e)}"}
 
 
 if __name__ == "__main__":
